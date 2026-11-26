@@ -2,4 +2,63 @@
 
 Official MCP server for Qeda Cloud. Let AI agents like Claude Code and Cursor deploy apps from GitHub, read build logs and manage databases on Qeda.
 
-> Status: in preparation.
+> **Status: prototype.** Two read-only tools today: `list_projects` and `get_build_logs`. Deploying, databases, OAuth and Mobile Money top-ups come next. Nothing is published yet.
+
+## What an agent can do today
+
+| Tool | What it does |
+| --- | --- |
+| `list_projects` | Lists your Qeda projects: id, your role, running and stopped services. |
+| `get_build_logs` | Status, error message and the last build log lines of a deployment (latest one by default). Pass the returned cursor as `after_id` to follow a build in progress. |
+
+Ask your agent: *"Why did my last deploy of qeda-pay fail?"* It finds the project, reads the logs and points to the failing line.
+
+## Use it with Claude Code
+
+1. In the Qeda dashboard, open **Settings → API tokens** and create a token with the `read` scope. Copy it: it is shown once.
+2. Clone this repository and install [uv](https://docs.astral.sh/uv/).
+3. Add the server:
+
+```sh
+claude mcp add qeda -e QEDA_API_TOKEN=qeda_... -- uv run --directory /path/to/qeda-mcp qeda-mcp
+```
+
+Other MCP clients (Cursor, Claude Desktop…) take the same command in their JSON config:
+
+```json
+{
+  "mcpServers": {
+    "qeda": {
+      "command": "uv",
+      "args": ["run", "--directory", "/path/to/qeda-mcp", "qeda-mcp"],
+      "env": { "QEDA_API_TOKEN": "qeda_..." }
+    }
+  }
+}
+```
+
+Never commit a file that contains your token.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `QEDA_API_TOKEN` | required | Your `qeda_` API token. |
+| `QEDA_API_URL` | `https://api.qeda.cloud` | Point to another Qeda environment. |
+
+## How it works
+
+The server is only a client of the public Qeda API. It calls the same routes as the dashboard, with your own token, and has no access to the database or the cluster. What a token may call is decided by the API, not by this server.
+
+Run as a remote server with `qeda-mcp --transport streamable-http`. Remote use will require OAuth, which is not built yet.
+
+## Development
+
+```sh
+uv sync
+uv run pytest
+```
+
+Tests mock the Qeda API: no network, no real token.
+
+---
+
+Built by [Qeda](https://qeda.io), the deployment platform you pay for with Mobile Money.

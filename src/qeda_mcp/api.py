@@ -1,0 +1,72 @@
+"""Thin client for the Qeda public API.
+
+The MCP server is only a client of the API: it calls the same routes as the
+dashboard, with the user's own `qeda_` token. The token allow-list in
+qeda-backend (`app/api_tokens.py`) stays the only security boundary.
+"""
+from __future__ import annotations
+
+from typing import Any
+
+import httpx
+
+DEFAULT_API_URL = "https://api.qeda.cloud"
+
+
+class QedaApiError(Exception):
+    """An API call failed. The message is safe to show to the agent: it never contains the token."""
+
+
+class QedaClient:
+    def __init__(self, token: str, base_url: str = DEFAULT_API_URL, transport: httpx.AsyncBaseTransport | None = None):
+        if not token:
+            raise QedaApiError("QEDA_API_TOKEN is not set. Create a token in the Qeda dashboard and pass it to the server.")
+        self._http = httpx.AsyncClient(
+            base_url=base_url.rstrip("/"),
+            headers={"Authorization": f"Bearer {token}", "User-Agent": "qeda-mcp"},
+            timeout=30.0,
+            transport=transport,
+        )
+
+    async def aclose(self) -> None:
+        await self._http.aclose()
+
+    async def _get(self, path: str, params: dict[str, Any] | None = None) -> Any:
+        try:
+            response = await self._http.get(path, params=params)
+        except httpx.HTTPError as exc:
+            raise QedaApiError(f"Could not reach the Qeda API ({type(exc).__name__}).") from exc
+        if response.status_code == 401:
+            raise QedaApiError("The Qeda token is invalid, expired or revoked. Create a new one in the dashboard.")
+        if response.status_code == 403:
+            raise QedaApiError("This token is not allowed to call this route, or you are not a member of this project.")
+        if response.status_code == 404:
+            raise QedaApiError("Not found: check the project or deployment id.")
+        if response.status_code >= 400:
+            detail = _detail(response)
+            raise QedaApiError(f"The Qeda API returned {response.status_code}{': ' + detail if detail else ''}.")
+        return response.json()
+
+    async def list_projects(self) -> list[dict[str, Any]]:
+        return await self._get("/projects")
+
+    async def list_deployments(self, project_id: int, limit: int = 1) -> list[dict[str, Any]]:
+        return await self._get(f"/projects/{project_id}/deployments", {"limit": limit})
+
+    async def get_deployment(self, project_id: int, deployment_id: int) -> dict[str, Any]:
+        return await self._get(f"/projects/{project_id}/deployments/{deployment_id}")
+
+    async def get_deploy_logs(self, project_id: int, deployment_id: int, after_id: int = 0, limit: int = 1000) -> dict[str, Any]:
+        """Cursor-paged log lines (build + system). Pass the returned `cursor` back as `after_id`."""
+        return await self._get(
+            f"/projects/{project_id}/deployments/{deployment_id}/deploy-logs",
+            {"after_id": after_id, "limit": limit},
+        )
+
+
+def _detail(response: httpx.Response) -> str:
+    try:
+        detail = response.json().get("detail")
+    except Exception:
+        return ""
+    return detail[:200] if isinstance(detail, str) else ""
