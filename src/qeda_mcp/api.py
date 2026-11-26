@@ -10,7 +10,7 @@ from typing import Any
 
 import httpx
 
-DEFAULT_API_URL = "https://api.qeda.cloud"
+DEFAULT_API_URL = "https://api.qeda.io"
 
 
 class QedaApiError(Exception):

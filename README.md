@@ -42,7 +42,7 @@ Never commit a file that contains your token.
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `QEDA_API_TOKEN` | required | Your `qeda_` API token. |
-| `QEDA_API_URL` | `https://api.qeda.cloud` | Point to another Qeda environment. |
+| `QEDA_API_URL` | `https://api.qeda.io` | Point to another Qeda environment. |
 
 ## How it works
 
