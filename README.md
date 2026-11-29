@@ -2,14 +2,18 @@
 
 Official MCP server for Qeda Cloud. Let AI agents like Claude Code and Cursor deploy apps from GitHub, read build logs and manage databases on Qeda.
 
-> **Status: prototype.** Two read-only tools today: `list_projects` and `get_build_logs`. Deploying, databases, OAuth and Mobile Money top-ups come next. Nothing is published yet.
+> **Status: prototype.** Read-only tools today. Deploying, databases, OAuth and Mobile Money top-ups come next. Nothing is published yet.
 
 ## What an agent can do today
 
 | Tool | What it does |
 | --- | --- |
 | `list_projects` | Lists your Qeda projects: id, your role, running and stopped services. |
-| `get_build_logs` | Status, error message and the last build log lines of a deployment (latest one by default). Pass the returned cursor as `after_id` to follow a build in progress. |
+| `get_deployment` | Status, URL, commit, build time and cluster health of a deployment (latest one by default), plus recent deployments. |
+| `get_build_logs` | Status, error message and the last build log lines of a deployment. Pass the returned cursor as `after_id` to follow a build in progress. |
+| `list_repos` | GitHub repositories Qeda can deploy; `search` looks across up to 150 of them. |
+| `detect_stack` | How Qeda will build a repository: runtime, commands, port, databases and variables it needs, version alerts. Deploys nothing. |
+| `get_wallet` | Balance, daily spending, days left, whether new deploys are blocked, cost of each running project. |
 
 Ask your agent: *"Why did my last deploy of qeda-pay fail?"* It finds the project, reads the logs and points to the failing line.
 

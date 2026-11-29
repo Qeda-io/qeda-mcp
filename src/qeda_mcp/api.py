@@ -56,6 +56,20 @@ class QedaClient:
     async def get_deployment(self, project_id: int, deployment_id: int) -> dict[str, Any]:
         return await self._get(f"/projects/{project_id}/deployments/{deployment_id}")
 
+    async def get_wallet(self) -> dict[str, Any]:
+        return await self._get("/wallet")
+
+    async def list_repos(self, search: str | None = None, installation_id: int | None = None, page: int = 1) -> list[dict[str, Any]]:
+        params: dict[str, Any] = {"provider": "github", "page": page, "per_page": 30}
+        if search:
+            params["search"] = search
+        if installation_id:
+            params["installation_id"] = installation_id
+        return await self._get("/git/repos", params)
+
+    async def detect_stack(self, owner: str, repo: str, branch: str) -> dict[str, Any]:
+        return await self._get(f"/git/detect/{owner}/{repo}", {"branch": branch})
+
     async def get_deploy_logs(self, project_id: int, deployment_id: int, after_id: int = 0, limit: int = 1000) -> dict[str, Any]:
         """Cursor-paged log lines (build + system). Pass the returned `cursor` back as `after_id`."""
         return await self._get(
