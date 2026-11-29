@@ -20,7 +20,8 @@ INSTRUCTIONS = (
     "Qeda Cloud is a deployment platform paid from a prepaid wallet (Mobile Money). "
     "Use list_projects to find a project id, get_deployment for its status, and get_build_logs "
     "to see why a deployment failed: the lines that start with ✗ or contain ERROR usually name the cause. "
-    "Before deploying a repository, list_repos finds it and detect_stack shows how Qeda will build it. "
+    "Before deploying a repository, list_github_accounts shows the accounts this connection may use, "
+    "list_repos finds the repository and detect_stack shows how Qeda will build it. "
     "get_wallet tells whether the balance can pay for running services."
 )
 
@@ -64,14 +65,46 @@ def create_server(client_factory: Callable[[], QedaClient]) -> FastMCP:
         return await run(call)
 
     @mcp.tool()
-    async def list_repos(search: str | None = None, installation_id: int | None = None, page: int = 1) -> str:
+    async def list_github_accounts() -> str:
+        """List the GitHub accounts (personal and organizations) this connection may
+        use. Pass an account's name to list_repos to see its repositories. The user
+        chooses these accounts in the Qeda dashboard, Settings → MCP Server."""
+        async def call(client: QedaClient) -> str:
+            accounts = await client.list_installations()
+            if not accounts:
+                return ("No GitHub account is available to this connection. Ask the user to allow one in the "
+                        "Qeda dashboard, Settings → MCP Server.")
+            lines = [f"{len(accounts)} GitHub account(s):"]
+            for a in accounts:
+                kind = "organization" if a.get("type") == "Organization" else "personal"
+                lines.append(f"- {a.get('account')} · {kind} · installation_id {a.get('id')}")
+            return "\n".join(lines)
+        return await run(call)
+
+    @mcp.tool()
+    async def list_repos(
+        account: str | None = None,
+        search: str | None = None,
+        installation_id: int | None = None,
+        page: int = 1,
+    ) -> str:
         """List the GitHub repositories Qeda can deploy (30 per page).
 
-        search filters by name, across up to 5 pages (150 repositories).
-        installation_id picks a GitHub account or organization when several are
-        connected; without it, the account connected first is listed.
+        account is a GitHub account or organization name from list_github_accounts
+        (for example "Qeda-io"); installation_id does the same by id. Without
+        either, the first account is listed. search filters by name, across up to
+        5 pages (150 repositories).
         """
         async def call(client: QedaClient) -> str:
+            nonlocal installation_id
+            if account and installation_id is None:
+                accounts = await client.list_installations()
+                match = next((a for a in accounts if str(a.get("account", "")).lower() == account.lower()), None)
+                if match is None:
+                    names = ", ".join(str(a.get("account")) for a in accounts) or "none"
+                    return (f"Error: no GitHub account named {account} for this connection (available: {names}). "
+                            "The user can add it in the Qeda dashboard, Settings → MCP Server.")
+                installation_id = int(match["id"])
             if search:
                 # The API filters each page separately: walk pages until we have matches.
                 repos = []

@@ -39,7 +39,9 @@ class QedaClient:
         if response.status_code == 401:
             raise QedaApiError("The Qeda token is invalid, expired or revoked. Create a new one in the dashboard.")
         if response.status_code == 403:
-            raise QedaApiError("This token is not allowed to call this route, or you are not a member of this project.")
+            # The API says why (read-only token, repository not allowed in the MCP server tab…).
+            detail = _detail(response)
+            raise QedaApiError(detail or "This token is not allowed to call this route, or you are not a member of this project.")
         if response.status_code == 404:
             raise QedaApiError("Not found: check the project or deployment id.")
         if response.status_code >= 400:
@@ -58,6 +60,10 @@ class QedaClient:
 
     async def get_wallet(self) -> dict[str, Any]:
         return await self._get("/wallet")
+
+    async def list_installations(self) -> list[dict[str, Any]]:
+        """GitHub accounts (App installations) this token may use."""
+        return await self._get("/git/installations")
 
     async def list_repos(self, search: str | None = None, installation_id: int | None = None, page: int = 1) -> list[dict[str, Any]]:
         params: dict[str, Any] = {"provider": "github", "page": page, "per_page": 30}

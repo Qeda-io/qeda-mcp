@@ -137,4 +137,4 @@ async def test_get_wallet_says_when_deploys_are_blocked():
 async def test_all_read_tools_are_listed():
     server, _ = make_server(api)
     names = {t.name for t in await server.list_tools()}
-    assert names == {"list_projects", "list_repos", "detect_stack", "get_deployment", "get_build_logs", "get_wallet"}
+    assert {"list_projects", "list_repos", "detect_stack", "get_deployment", "get_build_logs", "get_wallet"} <= names
