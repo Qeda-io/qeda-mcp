@@ -13,6 +13,7 @@ import re
 from typing import Any, Awaitable, Callable
 
 from mcp.server.fastmcp import FastMCP
+from mcp.types import ToolAnnotations
 
 from .api import DEFAULT_API_URL, QedaApiError, QedaClient
 
@@ -22,7 +23,10 @@ INSTRUCTIONS = (
     "to see why a deployment failed: the lines that start with ✗ or contain ERROR usually name the cause. "
     "Before deploying a repository, list_github_accounts shows the accounts this connection may use, "
     "list_repos finds the repository and detect_stack shows how Qeda will build it. "
-    "get_wallet tells whether the balance can pay for running services."
+    "get_wallet tells whether the balance can pay for running services. "
+    "To deploy: create_project (or reuse a project), then deploy_from_git, then follow it with get_build_logs. "
+    "redeploy and cancel_deployment first return a preview: show it to the user, and call again with "
+    "confirm=true only after they agree."
 )
 
 # Keep answers small enough for an agent's context: the cause of a failed build
@@ -30,6 +34,11 @@ INSTRUCTIONS = (
 DEFAULT_MAX_LINES = 150
 TERMINAL_STATUSES = {"running", "built", "failed", "cancelled"}
 SEARCH_PAGES = 5
+
+# MCP tool annotations: clients use them to decide when to ask the user first.
+READ = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
+WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False)
+DESTRUCTIVE = ToolAnnotations(readOnlyHint=False, destructiveHint=True, openWorldHint=False)
 REPO_NAME = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 
 
@@ -47,7 +56,7 @@ def create_server(client_factory: Callable[[], QedaClient]) -> FastMCP:
         finally:
             await client.aclose()
 
-    @mcp.tool()
+    @mcp.tool(annotations=READ)
     async def list_projects() -> str:
         """List the Qeda projects you can access, with their id, your role and their services."""
         async def call(client: QedaClient) -> str:
@@ -64,7 +73,7 @@ def create_server(client_factory: Callable[[], QedaClient]) -> FastMCP:
             return "\n".join(lines)
         return await run(call)
 
-    @mcp.tool()
+    @mcp.tool(annotations=READ)
     async def list_github_accounts() -> str:
         """List the GitHub accounts (personal and organizations) this connection may
         use. Pass an account's name to list_repos to see its repositories. The user
@@ -81,7 +90,7 @@ def create_server(client_factory: Callable[[], QedaClient]) -> FastMCP:
             return "\n".join(lines)
         return await run(call)
 
-    @mcp.tool()
+    @mcp.tool(annotations=READ)
     async def list_repos(
         account: str | None = None,
         search: str | None = None,
@@ -129,7 +138,7 @@ def create_server(client_factory: Callable[[], QedaClient]) -> FastMCP:
             return "\n".join(lines)
         return await run(call)
 
-    @mcp.tool()
+    @mcp.tool(annotations=READ)
     async def detect_stack(repo_full_name: str, branch: str = "main") -> str:
         """Show how Qeda will build a GitHub repository: runtime, framework, build and
         start commands, port, databases it needs, environment variables it expects,
@@ -145,7 +154,7 @@ def create_server(client_factory: Callable[[], QedaClient]) -> FastMCP:
             return _format_stack(repo_full_name, branch, await client.detect_stack(owner, repo, branch))
         return await run(call)
 
-    @mcp.tool()
+    @mcp.tool(annotations=READ)
     async def get_deployment(project_id: int, deployment_id: int | None = None) -> str:
         """Get a deployment's status, URL, commit, build time and cluster health,
         plus the project's recent deployments. Without deployment_id, reads the
@@ -160,7 +169,7 @@ def create_server(client_factory: Callable[[], QedaClient]) -> FastMCP:
             return _format_deployment(deployment, recent)
         return await run(call)
 
-    @mcp.tool()
+    @mcp.tool(annotations=READ)
     async def get_build_logs(
         project_id: int,
         deployment_id: int | None = None,
@@ -187,12 +196,106 @@ def create_server(client_factory: Callable[[], QedaClient]) -> FastMCP:
             return _format_logs(deployment, chunk, after_id, max_lines)
         return await run(call)
 
-    @mcp.tool()
+    @mcp.tool(annotations=READ)
     async def get_wallet() -> str:
         """Get the prepaid wallet: balance, daily burn, days left, whether new deploys
         are blocked, and the monthly cost of each running project."""
         async def call(client: QedaClient) -> str:
             return _format_wallet(await client.get_wallet())
+        return await run(call)
+
+    # ── Step 2: deploying ───────────────────────────────────────────────────
+
+    @mcp.tool(annotations=WRITE)
+    async def create_project(name: str, description: str | None = None) -> str:
+        """Create an empty Qeda project, then deploy a repository into it with deploy_from_git."""
+        name = name.strip()
+        if not name:
+            return "Error: give the project a name."
+
+        async def call(client: QedaClient) -> str:
+            p = await client.create_project(name, description)
+            return f"Project created: id {p.get('id')} · {p.get('name')}. Deploy into it with deploy_from_git(project_id={p.get('id')}, …)."
+        return await run(call)
+
+    @mcp.tool(annotations=WRITE)
+    async def deploy_from_git(
+        project_id: int,
+        repo_full_name: str,
+        branch: str = "main",
+        build_command: str | None = None,
+        start_command: str | None = None,
+        port: int | None = None,
+    ) -> str:
+        """Deploy a GitHub repository ("owner/repo") into a Qeda project. Qeda detects the
+        stack (see detect_stack); pass build_command, start_command or port only to override
+        it. Running services are paid from the user's prepaid wallet. Returns the deployment
+        id: follow the build with get_build_logs."""
+        if not REPO_NAME.match(repo_full_name):
+            return 'Error: repo_full_name must look like "owner/repo".'
+        body: dict[str, Any] = {"repo_full_name": repo_full_name, "branch": branch, "provider": "github"}
+        if build_command:
+            body["build_command"] = build_command
+        if start_command:
+            body["start_command"] = start_command
+        if port:
+            body["port"] = port
+
+        async def call(client: QedaClient) -> str:
+            d = await client.deploy_from_git(project_id, body)
+            return (
+                f"Deployment {d.get('id')} started for {repo_full_name} ({branch}) in project {project_id}: {d.get('status')}.\n"
+                f"Follow it with get_build_logs(project_id={project_id}, deployment_id={d.get('id')}), "
+                "passing the returned cursor as after_id until it is finished."
+            )
+        return await run(call)
+
+    @mcp.tool(annotations=DESTRUCTIVE)
+    async def redeploy(
+        project_id: int,
+        deployment_id: int | None = None,
+        rebuild_from_branch: bool = True,
+        confirm: bool = False,
+    ) -> str:
+        """Redeploy a project. rebuild_from_branch=true (default) rebuilds from the latest
+        commit of its branch; false re-deploys the given deployment as it was (rollback).
+        Without deployment_id, the latest deployment is used. It replaces what is live:
+        the first call only returns a preview; call again with confirm=true once the user agrees."""
+        async def call(client: QedaClient) -> str:
+            recent = await client.list_deployments(project_id, limit=5)
+            if not recent:
+                return f"Project {project_id} has no deployment to redeploy. Use deploy_from_git first."
+            src = next((r for r in recent if int(r["id"]) == deployment_id), None) if deployment_id else recent[0]
+            if src is None:
+                src = await client.get_deployment(project_id, int(deployment_id))
+            sha = (src.get("commit_sha") or "")[:7]
+            what = (f"rebuild project {project_id} from the latest commit of branch {src.get('branch')}"
+                    if rebuild_from_branch else
+                    f"roll project {project_id} back to deployment {src.get('id')}{' (commit ' + sha + ')' if sha else ''}")
+            if not confirm:
+                return (f"Preview: this will {what}, replacing what is live now. Nothing was done.\n"
+                        "Ask the user; if they agree, call redeploy again with the same arguments and confirm=true.")
+            d = await client.redeploy(project_id, int(src["id"]), latest=rebuild_from_branch)
+            return (f"Redeploy started: deployment {d.get('id')} ({what}): {d.get('status')}.\n"
+                    f"Follow it with get_build_logs(project_id={project_id}, deployment_id={d.get('id')}).")
+        return await run(call)
+
+    @mcp.tool(annotations=DESTRUCTIVE)
+    async def cancel_deployment(project_id: int, deployment_id: int, confirm: bool = False) -> str:
+        """Cancel a deployment that is still building. Its work is discarded; what was live
+        before stays live. The first call only returns a preview; call again with
+        confirm=true once the user agrees."""
+        async def call(client: QedaClient) -> str:
+            d = await client.get_deployment(project_id, deployment_id)
+            status = d.get("status")
+            if status in TERMINAL_STATUSES:
+                return f"Deployment {deployment_id} is already finished ({status}): nothing to cancel."
+            if not confirm:
+                return (f"Preview: this will cancel deployment {deployment_id} of project {project_id} "
+                        f"(now {status}). Nothing was done.\n"
+                        "Ask the user; if they agree, call cancel_deployment again with confirm=true.")
+            c = await client.cancel_deployment(project_id, deployment_id)
+            return f"Deployment {deployment_id} cancelled: {c.get('status')}."
         return await run(call)
 
     return mcp

@@ -2,7 +2,7 @@
 
 Official MCP server for Qeda Cloud. Let AI agents like Claude Code and Cursor deploy apps from GitHub, read build logs and manage databases on Qeda.
 
-> **Status: prototype.** Read-only tools today. Deploying, databases, OAuth and Mobile Money top-ups come next. Nothing is published yet.
+> **Status: prototype.** Read and deploy tools today. Variables, databases, runtime logs, OAuth and Mobile Money top-ups come next. Nothing is published yet.
 
 ## What an agent can do today
 
@@ -15,6 +15,12 @@ Official MCP server for Qeda Cloud. Let AI agents like Claude Code and Cursor de
 | `list_repos` | Repositories of one account (`account="Qeda-io"`) that Qeda can deploy; `search` looks across up to 150 of them. |
 | `detect_stack` | How Qeda will build a repository: runtime, commands, port, databases and variables it needs, version alerts. Deploys nothing. |
 | `get_wallet` | Balance, daily spending, days left, whether new deploys are blocked, cost of each running project. |
+| `create_project` | Creates an empty project. |
+| `deploy_from_git` | Deploys a GitHub repository into a project (stack detected; build/start/port overridable). Follow it with `get_build_logs`. |
+| `redeploy` | Rebuilds from the latest commit, or rolls back to a given deployment. **Preview first**, acts only with `confirm=true`. |
+| `cancel_deployment` | Cancels a build in progress. **Preview first**, acts only with `confirm=true`. |
+
+Every tool carries MCP annotations (read-only, write, destructive), so clients can ask the user before acting. Deploy tools need a token with write access.
 
 Ask your agent: *"Why did my last deploy of qeda-pay fail?"* It finds the project, reads the logs and points to the failing line.
 

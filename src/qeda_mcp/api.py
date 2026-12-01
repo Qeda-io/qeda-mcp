@@ -32,8 +32,15 @@ class QedaClient:
         await self._http.aclose()
 
     async def _get(self, path: str, params: dict[str, Any] | None = None) -> Any:
+        return await self._request("GET", path, params=params)
+
+    async def _post(self, path: str, body: dict[str, Any] | None = None, params: dict[str, Any] | None = None) -> Any:
+        return await self._request("POST", path, params=params, json=body)
+
+    async def _request(self, method: str, path: str, params: dict[str, Any] | None = None,
+                       json: dict[str, Any] | None = None) -> Any:
         try:
-            response = await self._http.get(path, params=params)
+            response = await self._http.request(method, path, params=params, json=json)
         except httpx.HTTPError as exc:
             raise QedaApiError(f"Could not reach the Qeda API ({type(exc).__name__}).") from exc
         if response.status_code == 401:
@@ -42,6 +49,11 @@ class QedaClient:
             # The API says why (read-only token, repository not allowed in the MCP server tab…).
             detail = _detail(response)
             raise QedaApiError(detail or "This token is not allowed to call this route, or you are not a member of this project.")
+        if response.status_code == 402:
+            # Prepaid wallet empty: nothing new can be deployed until the user tops up.
+            detail = _detail(response)
+            raise QedaApiError((detail or "The wallet balance is empty.")
+                               + " Ask the user to top up their Qeda wallet (Mobile Money) in the dashboard.")
         if response.status_code == 404:
             # The API names what is missing ("No github connection found…", "Deployment not found").
             detail = _detail(response)
@@ -59,6 +71,23 @@ class QedaClient:
 
     async def get_deployment(self, project_id: int, deployment_id: int) -> dict[str, Any]:
         return await self._get(f"/projects/{project_id}/deployments/{deployment_id}")
+
+    async def create_project(self, name: str, description: str | None = None) -> dict[str, Any]:
+        body: dict[str, Any] = {"name": name}
+        if description:
+            body["description"] = description
+        return await self._post("/projects", body)
+
+    async def deploy_from_git(self, project_id: int, body: dict[str, Any]) -> dict[str, Any]:
+        return await self._post(f"/projects/{project_id}/deploy/git", body)
+
+    async def redeploy(self, project_id: int, deployment_id: int, latest: bool) -> dict[str, Any]:
+        """latest=True rebuilds from the branch HEAD; False re-deploys that deployment (rollback)."""
+        return await self._post(f"/projects/{project_id}/deployments/{deployment_id}/redeploy",
+                                params={"latest": str(latest).lower()})
+
+    async def cancel_deployment(self, project_id: int, deployment_id: int) -> dict[str, Any]:
+        return await self._post(f"/projects/{project_id}/deployments/{deployment_id}/cancel")
 
     async def get_wallet(self) -> dict[str, Any]:
         return await self._get("/wallet")

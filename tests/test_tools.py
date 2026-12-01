@@ -40,8 +40,8 @@ def make_server(handler):
     return server, calls
 
 
-async def call(server, name: str, **arguments) -> str:
-    result = await server.call_tool(name, arguments)
+async def call(server, tool_name: str, /, **arguments) -> str:
+    result = await server.call_tool(tool_name, arguments)
     # FastMCP returns (content, structured) in recent versions, a content list in older ones.
     content = result[0] if isinstance(result, tuple) else result
     return "".join(getattr(block, "text", "") for block in content)
