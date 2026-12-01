@@ -67,3 +67,10 @@ async def test_a_refusal_from_the_api_is_shown_as_the_api_explains_it():
     server, _ = make_server(lambda r: httpx.Response(403, json={"detail": detail}))
     text = await call(server, "detect_stack", repo_full_name="Qeda-io/qeda-backend")
     assert text == f"Error: {detail}"
+
+
+@pytest.mark.anyio
+async def test_a_missing_github_connection_is_explained():
+    detail = "No github connection found."
+    server, _ = make_server(lambda r: httpx.Response(404, json={"detail": detail}))
+    assert await call(server, "list_github_accounts") == f"Error: {detail}"

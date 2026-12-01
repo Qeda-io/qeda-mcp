@@ -43,7 +43,9 @@ class QedaClient:
             detail = _detail(response)
             raise QedaApiError(detail or "This token is not allowed to call this route, or you are not a member of this project.")
         if response.status_code == 404:
-            raise QedaApiError("Not found: check the project or deployment id.")
+            # The API names what is missing ("No github connection found…", "Deployment not found").
+            detail = _detail(response)
+            raise QedaApiError(detail or "Not found: check the project or deployment id.")
         if response.status_code >= 400:
             detail = _detail(response)
             raise QedaApiError(f"The Qeda API returned {response.status_code}{': ' + detail if detail else ''}.")
