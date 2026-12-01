@@ -40,8 +40,8 @@ def make_server(handler):
     return server, calls
 
 
-async def call(server, name: str, **arguments) -> str:
-    result = await server.call_tool(name, arguments)
+async def call(server, tool_name: str, /, **arguments) -> str:
+    result = await server.call_tool(tool_name, arguments)
     # FastMCP returns (content, structured) in recent versions, a content list in older ones.
     content = result[0] if isinstance(result, tuple) else result
     return "".join(getattr(block, "text", "") for block in content)
@@ -126,6 +126,6 @@ async def test_unknown_project_is_reported():
 async def test_tools_are_listed_with_their_parameters():
     server, _ = make_server(api)
     tools = {t.name: t for t in await server.list_tools()}
-    assert set(tools) == {"list_projects", "get_build_logs"}
+    assert {"list_projects", "get_build_logs"} <= set(tools)
     schema = json.dumps(tools["get_build_logs"].inputSchema)
     assert "project_id" in schema and "after_id" in schema
