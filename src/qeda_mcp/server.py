@@ -1,9 +1,11 @@
 """Qeda MCP server.
 
-Read-only tools for now: projects, repositories, stack detection, deployments,
-build logs and the wallet. Enough for an agent to find a project, understand
-how Qeda will build a repo, and explain why a deploy failed. Authentication
-uses an existing `qeda_` API token; OAuth comes later (see the MCP spec doc).
+Tools to find, deploy, run and look after apps on Qeda (see README.md).
+
+Two ways to run it:
+- local (stdio, default): one `qeda_` API token from QEDA_API_TOKEN;
+- hosted (streamable HTTP, `--transport streamable-http`): every request
+  brings its own OAuth or API token (see hosted.py).
 """
 from __future__ import annotations
 
@@ -64,9 +66,10 @@ SUBDOMAIN = re.compile(r"^[a-z0-9]([a-z0-9-]{1,61}[a-z0-9])$")
 REPO_NAME = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 
 
-def create_server(client_factory: Callable[[], QedaClient]) -> FastMCP:
-    """`client_factory()` returns a QedaClient; injected so tests can mock the API."""
-    mcp = FastMCP("qeda", instructions=INSTRUCTIONS)
+def create_server(client_factory: Callable[[], QedaClient], **fastmcp_options: Any) -> FastMCP:
+    """`client_factory()` returns a QedaClient; injected so tests can mock the API and so
+    hosted mode can build one per request. `fastmcp_options` go to FastMCP (auth, host…)."""
+    mcp = FastMCP("qeda", instructions=INSTRUCTIONS, website_url="https://qeda.io", **fastmcp_options)
 
     async def run(call: Callable[[QedaClient], Awaitable[str]]) -> str:
         """One client per tool call; API errors become a readable answer, never an exception."""
@@ -858,12 +861,27 @@ def main() -> None:
     parser.add_argument("--transport", choices=["stdio", "streamable-http"], default="stdio")
     args = parser.parse_args()
 
-    token = os.environ.get("QEDA_API_TOKEN", "")
     base_url = os.environ.get("QEDA_API_URL", DEFAULT_API_URL)
+    if args.transport == "streamable-http":
+        # Hosted: no token of our own; each request is authenticated (hosted.py).
+        from .hosted import build_hosted_server
+
+        public_url = os.environ.get("QEDA_PUBLIC_URL", "")
+        if not public_url:
+            raise SystemExit("QEDA_PUBLIC_URL is not set: the MCP endpoint as clients reach it, "
+                             "e.g. https://mcp.qeda.io/mcp.")
+        server = build_hosted_server(
+            base_url, public_url, os.environ.get("QEDA_AUTH_ISSUER", base_url),
+            host=os.environ.get("HOST", "0.0.0.0"), port=int(os.environ.get("PORT", "8000")),
+        )
+        server.run(transport="streamable-http")
+        return
+
+    token = os.environ.get("QEDA_API_TOKEN", "")
     if not token:  # fail fast, before the agent connects
         raise SystemExit("QEDA_API_TOKEN is not set. Create a token in the Qeda dashboard and pass it to the server.")
     server = create_server(lambda: QedaClient(token, base_url))
-    server.run(transport=args.transport)
+    server.run(transport="stdio")
 
 
 if __name__ == "__main__":
