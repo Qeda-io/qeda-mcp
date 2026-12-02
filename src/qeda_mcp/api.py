@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from urllib.parse import quote
+
 import httpx
 
 DEFAULT_API_URL = "https://api.qeda.io"
@@ -128,6 +130,35 @@ class QedaClient:
 
     async def add_companion(self, project_id: int, kind: str) -> dict[str, Any]:
         return await self._post(f"/projects/{project_id}/companions", {"kind": kind})
+
+    async def get_networking(self, project_id: int) -> dict[str, Any]:
+        """Generated domain, custom domains and, per custom domain, its DNS check and the records to create."""
+        return await self._get(f"/projects/{project_id}/networking")
+
+    async def add_domain(self, project_id: int, domain: str) -> dict[str, Any]:
+        return await self._post(f"/projects/{project_id}/networking/domains", {"domain": domain})
+
+    async def verify_domain(self, project_id: int, domain: str) -> dict[str, Any]:
+        return await self._post(f"/projects/{project_id}/networking/domains/{quote(domain, safe='')}/verify")
+
+    async def remove_domain(self, project_id: int, domain: str) -> dict[str, Any]:
+        return await self._request("DELETE", f"/projects/{project_id}/networking/domains/{quote(domain, safe='')}")
+
+    async def set_subdomain(self, project_id: int, subdomain: str) -> dict[str, Any]:
+        return await self._request("PATCH", f"/projects/{project_id}/networking/subdomain", json={"subdomain": subdomain})
+
+    async def usage_history(self, project_id: int, hours: int) -> dict[str, Any]:
+        """Hourly average CPU (millicores) and memory (MiB), plus the live sample. Not a bill."""
+        return await self._get(f"/projects/{project_id}/usage/history", {"hours": hours})
+
+    async def list_templates(self) -> list[dict[str, Any]]:
+        return await self._get("/templates")
+
+    async def deploy_template(self, project_id: int, template: str) -> dict[str, Any]:
+        return await self._post(f"/projects/{project_id}/deploy/template", {"template": template})
+
+    async def delete_project(self, project_id: int) -> dict[str, Any]:
+        return await self._request("DELETE", f"/projects/{project_id}")
 
 
 def _detail(response: httpx.Response) -> str:

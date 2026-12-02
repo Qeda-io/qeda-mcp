@@ -29,7 +29,12 @@ INSTRUCTIONS = (
     "confirm=true only after they agree. "
     "When the app misbehaves after a deploy, start with get_runtime_errors, then get_runtime_logs. "
     "Variables: list_env, set_env (secret values can be written, never read), then apply_env_changes. "
-    "add_database attaches a database; it is created on the next redeploy."
+    "add_database attaches a database; it is created on the next redeploy. "
+    "list_deployments shows the history; redeploy with rebuild_from_branch=false rolls back to one of them. "
+    "Domains: get_domains, add_domain (returns the DNS records the user must create), then verify_domain. "
+    "get_usage shows CPU and memory over time. list_templates and deploy_template start a ready-made app. "
+    "Destructive tools (redeploy, cancel_deployment, unset_env, apply_env_changes, remove_domain, "
+    "set_subdomain, delete_project) first return a preview: confirm only after the user agrees."
 )
 
 # Keep answers small enough for an agent's context: the cause of a failed build
@@ -54,6 +59,8 @@ ERROR_LINE = re.compile(
 )
 DATABASE_KINDS = {"postgres": "PostgreSQL", "mysql": "MySQL", "mongodb": "MongoDB", "redis": "Redis",
                   "rabbitmq": "RabbitMQ", "s3": "S3-compatible storage"}
+DOMAIN_NAME = re.compile(r"^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
+SUBDOMAIN = re.compile(r"^[a-z0-9]([a-z0-9-]{1,61}[a-z0-9])$")
 REPO_NAME = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 
 
@@ -512,7 +519,213 @@ def create_server(client_factory: Callable[[], QedaClient]) -> FastMCP:
                     "Its connection variables are injected automatically (see list_env afterwards).")
         return await run(call)
 
+    # ── Step B: history, domains, usage, templates, deletion ───────────────────
+
+    @mcp.tool(annotations=READ)
+    async def list_deployments(project_id: int, limit: int = 10) -> str:
+        """Deployment history of a project, newest first: id, status, commit, trigger and
+        date. To roll back, pass an id to redeploy with rebuild_from_branch=false."""
+        limit = max(1, min(limit, 50))
+
+        async def call(client: QedaClient) -> str:
+            deps = await client.list_deployments(project_id, limit=limit)
+            if not deps:
+                return f"Project {project_id} has no deployment yet."
+            out = [f"{len(deps)} deployment(s) of project {project_id}, newest first:"]
+            for d in deps:
+                sha = (d.get("commit_sha") or "")[:7]
+                parts = [str(d.get("id")), str(d.get("status"))]
+                if d.get("branch"):
+                    parts.append(f"{d['branch']}{' @ ' + sha if sha else ''}")
+                if d.get("trigger"):
+                    parts.append(f"trigger {d['trigger']}")
+                if d.get("created_at"):
+                    parts.append(str(d["created_at"])[:16].replace("T", " "))
+                out.append("- " + " · ".join(parts))
+            out.append(f"Roll back with redeploy(project_id={project_id}, deployment_id=<id>, rebuild_from_branch=false).")
+            return "\n".join(out)
+        return await run(call)
+
+    @mcp.tool(annotations=READ)
+    async def get_domains(project_id: int) -> str:
+        """The project's web addresses: its generated domain and its custom domains, with,
+        for each custom domain, whether DNS is verified and the records still to create."""
+        async def call(client: QedaClient) -> str:
+            return _format_networking(project_id, await client.get_networking(project_id))
+        return await run(call)
+
+    @mcp.tool(annotations=WRITE)
+    async def add_domain(project_id: int, domain: str) -> str:
+        """Attach a custom domain (e.g. www.example.com) to a project. Returns the DNS
+        record(s) the user must create at their registrar; then call verify_domain.
+        HTTPS certificates are issued automatically once DNS is verified."""
+        domain = domain.strip().lower().rstrip(".")
+        if not DOMAIN_NAME.match(domain):
+            return f"Error: {domain!r} is not a valid domain name (e.g. www.example.com)."
+
+        async def call(client: QedaClient) -> str:
+            net = await client.add_domain(project_id, domain)
+            return f"{domain} attached to project {project_id}.\n" + _format_networking(project_id, net, only=domain)
+        return await run(call)
+
+    @mcp.tool(annotations=WRITE)
+    async def verify_domain(project_id: int, domain: str) -> str:
+        """Check a custom domain's DNS again, after the user created the record(s).
+        DNS changes can take a few minutes to an hour to propagate."""
+        domain = domain.strip().lower().rstrip(".")
+
+        async def call(client: QedaClient) -> str:
+            return _format_networking(project_id, await client.verify_domain(project_id, domain), only=domain)
+        return await run(call)
+
+    @mcp.tool(annotations=DESTRUCTIVE)
+    async def remove_domain(project_id: int, domain: str, confirm: bool = False) -> str:
+        """Detach a custom domain: it stops serving the app. The first call only returns a
+        preview; call again with confirm=true once the user agrees."""
+        domain = domain.strip().lower().rstrip(".")
+
+        async def call(client: QedaClient) -> str:
+            net = await client.get_networking(project_id)
+            if domain not in (net.get("custom_domains") or []):
+                return f"{domain} is not attached to project {project_id}."
+            if not confirm:
+                return (f"Preview: {domain} will stop serving project {project_id}. Nothing was done.\n"
+                        "Ask the user; if they agree, call remove_domain again with confirm=true.")
+            await client.remove_domain(project_id, domain)
+            return f"{domain} removed from project {project_id}. The user can delete its DNS record."
+        return await run(call)
+
+    @mcp.tool(annotations=DESTRUCTIVE)
+    async def set_subdomain(project_id: int, subdomain: str, confirm: bool = False) -> str:
+        """Rename the project's generated address (the part before the platform domain).
+        The old address stops working. The first call only returns a preview; call again
+        with confirm=true once the user agrees."""
+        slug = subdomain.strip().lower()
+        if not SUBDOMAIN.match(slug):
+            return "Error: 3 to 63 lowercase letters, digits or hyphens, not starting or ending with a hyphen."
+
+        async def call(client: QedaClient) -> str:
+            net = await client.get_networking(project_id)
+            current = net.get("domain") or "?"
+            if not confirm:
+                return (f"Preview: project {project_id} will move from {current} to {slug}.<platform domain>; "
+                        f"{current} will stop working. Nothing was done.\n"
+                        "Ask the user; if they agree, call set_subdomain again with confirm=true.")
+            new = await client.set_subdomain(project_id, slug)
+            return f"Project {project_id} now answers at https://{new.get('domain')} (was {current})."
+        return await run(call)
+
+    @mcp.tool(annotations=READ)
+    async def get_usage(project_id: int, hours: int = 24) -> str:
+        """CPU and memory the project's app actually used: live sample, then hourly averages
+        and peaks (up to 14 days). Billing is based on the allocated size, not on this:
+        use get_wallet for costs."""
+        hours = max(1, min(hours, 24 * 14))
+
+        async def call(client: QedaClient) -> str:
+            return _format_usage(project_id, await client.usage_history(project_id, hours))
+        return await run(call)
+
+    @mcp.tool(annotations=READ)
+    async def list_templates() -> str:
+        """Ready-made apps that deploy in seconds without a build (e.g. a CMS or a starter),
+        with the services they bring. Deploy one with deploy_template."""
+        async def call(client: QedaClient) -> str:
+            tpls = await client.list_templates()
+            if not tpls:
+                return "No template is available right now."
+            out = [f"{len(tpls)} template(s):"]
+            for t in tpls:
+                extra = f" · with {', '.join(t['companions'])}" if t.get("companions") else ""
+                out.append(f"- {t.get('code')}: {t.get('name')} ({t.get('runtime')}){extra}. {t.get('description', '')}".rstrip())
+            out.append("Deploy into an empty project: create_project, then deploy_template(project_id, template=<code>).")
+            return "\n".join(out)
+        return await run(call)
+
+    @mcp.tool(annotations=WRITE)
+    async def deploy_template(project_id: int, template: str) -> str:
+        """Deploy a template (see list_templates) into an empty project. No build: it is
+        live in seconds, with its databases. Running services are paid from the wallet."""
+        code = template.strip().lower()
+        if not code:
+            return "Error: give a template code from list_templates."
+
+        async def call(client: QedaClient) -> str:
+            d = await client.deploy_template(project_id, code)
+            return (f"Template {code} is deploying in project {project_id}: deployment {d.get('id')}, {d.get('status')}.\n"
+                    f"Check it with get_deployment(project_id={project_id}).")
+        return await run(call)
+
+    @mcp.tool(annotations=DESTRUCTIVE)
+    async def delete_project(project_id: int, confirm_name: str | None = None) -> str:
+        """Delete a project for good: its app, databases and their data, variables and
+        history. Cannot be undone. The first call only returns a preview with the project's
+        name; to delete, call again with confirm_name set to that exact name, once the user
+        has agreed. Only the project's owner can delete it."""
+        async def call(client: QedaClient) -> str:
+            projects = await client.list_projects()
+            p = next((x for x in projects if int(x.get("id", -1)) == project_id), None)
+            if p is None:
+                return f"Project {project_id} not found among the user's projects."
+            name = str(p.get("name"))
+            if confirm_name is None:
+                return (f"Preview: this will permanently delete project {project_id} \"{name}\": its app, its "
+                        "databases and their data, its variables and its history. It cannot be undone. Nothing was done.\n"
+                        f"Ask the user; if they agree, call delete_project again with confirm_name=\"{name}\".")
+            if confirm_name != name:
+                return f"Error: confirm_name does not match the project's name (\"{name}\"). Nothing was deleted."
+            await client.delete_project(project_id)
+            return f"Project {project_id} \"{name}\" was deleted."
+        return await run(call)
+
     return mcp
+
+
+def _format_networking(project_id: int, net: dict[str, Any], only: str | None = None) -> str:
+    out = []
+    if only is None:
+        out.append(f"Project {project_id} answers at https://{net.get('domain')}"
+                   + (f" (port {net['port']})" if net.get("port") else "") + ".")
+    checks = net.get("domain_checks") or {}
+    domains = [only] if only else list(net.get("custom_domains") or [])
+    if not domains:
+        out.append("No custom domain. Attach one with add_domain.")
+    for d in domains:
+        c = checks.get(d) or {}
+        if c.get("verified"):
+            out.append(f"- {d}: DNS verified, served over HTTPS.")
+            continue
+        out.append(f"- {d}: not verified yet." + (f" {c['message']}" if c.get("message") else ""))
+        if c.get("found"):
+            out.append(f"  DNS currently returns: {c['found']}")
+        for r in c.get("records") or []:
+            out.append(f"  Create: {r.get('type')} record, name {r.get('name')}, value {r.get('value')}"
+                       + (f" ({r['note']})" if r.get("note") else ""))
+    if any(not (checks.get(d) or {}).get("verified") for d in domains):
+        out.append(f"Once the record exists, call verify_domain(project_id={project_id}, domain=…).")
+    return "\n".join(out)
+
+
+def _format_usage(project_id: int, u: dict[str, Any]) -> str:
+    out = [f"Usage of project {project_id} over the last {u.get('hours')} h (not a bill):"]
+    live = u.get("live")
+    if live:
+        out.append(f"Now: {live.get('cpu_m')} millicores CPU, {live.get('mem_mib')} MiB memory, "
+                   f"{live.get('pods')} instance(s) (sampled {str(live.get('sampled_at'))[:16].replace('T', ' ')}).")
+    else:
+        out.append("Now: no live sample (the app may be stopped or just deployed).")
+    points = u.get("points") or []
+    if not points:
+        out.append("No hourly data yet.")
+        return "\n".join(out)
+    cpu = [float(p.get("avg_cpu_m") or 0) for p in points]
+    mem = [float(p.get("avg_mem_mib") or 0) for p in points]
+    out.append(f"Hourly average: CPU {sum(cpu) / len(cpu):.0f} m (peak {max(cpu):.0f} m), "
+               f"memory {sum(mem) / len(mem):.0f} MiB (peak {max(mem):.0f} MiB), over {len(points)} hour(s).")
+    out.append("Last hours:")
+    for p in points[-12:]:
+        out.append(f"- {str(p.get('bucket'))[:16].replace('T', ' ')}: {p.get('avg_cpu_m')} m, {p.get('avg_mem_mib')} MiB")
+    return "\n".join(out)
 
 
 def _error_signature(message: str) -> str:
