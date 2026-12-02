@@ -26,6 +26,16 @@ Official MCP server for Qeda Cloud. Let AI agents like Claude Code and Cursor de
 | `unset_env` | Removes variables. **Preview first**, acts only with `confirm=true`. |
 | `apply_env_changes` | Restarts the service with its variables (or rebuilds). **Preview first**, acts only with `confirm=true`. |
 | `add_database` | Attaches PostgreSQL, MySQL, MongoDB, Redis, RabbitMQ or S3 storage; created on the next redeploy. |
+| `list_deployments` | Deployment history, newest first, with the ids to roll back to. |
+| `get_domains` | The generated address and custom domains, with DNS status and the records still to create. |
+| `add_domain` | Attaches a custom domain and returns the DNS records to create. HTTPS is automatic once verified. |
+| `verify_domain` | Checks a custom domain's DNS again. |
+| `remove_domain` | Detaches a custom domain. **Preview first**, acts only with `confirm=true`. |
+| `set_subdomain` | Renames the generated address; the old one stops working. **Preview first**, acts only with `confirm=true`. |
+| `get_usage` | CPU and memory actually used: live, hourly average and peak (up to 14 days). Not a bill. |
+| `list_templates` | Ready-made apps that deploy without a build. |
+| `deploy_template` | Deploys a template into an empty project, with its databases. |
+| `delete_project` | Deletes a project and its data for good. **Preview first**, acts only with `confirm_name` set to the project's exact name. |
 
 Every tool carries MCP annotations (read-only, write, destructive), so clients can ask the user before acting. Deploy tools need a token with write access.
 
