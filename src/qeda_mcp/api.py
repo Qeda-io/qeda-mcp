@@ -108,11 +108,26 @@ class QedaClient:
         return await self._get(f"/git/detect/{owner}/{repo}", {"branch": branch})
 
     async def get_deploy_logs(self, project_id: int, deployment_id: int, after_id: int = 0, limit: int = 1000) -> dict[str, Any]:
-        """Cursor-paged log lines (build + system). Pass the returned `cursor` back as `after_id`."""
+        """Cursor-paged log lines (build, system and the running app). Pass the returned `cursor` back as `after_id`."""
         return await self._get(
             f"/projects/{project_id}/deployments/{deployment_id}/deploy-logs",
             {"after_id": after_id, "limit": limit},
         )
+
+    async def list_env(self, project_id: int) -> list[dict[str, Any]]:
+        """Secrets come back with value "" (write-only on the API side)."""
+        return await self._get(f"/projects/{project_id}/env")
+
+    async def put_env(self, project_id: int, variables: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Replaces the WHOLE set; a secret sent with value "" keeps its stored value."""
+        return await self._request("PUT", f"/projects/{project_id}/env", json={"variables": variables})
+
+    async def restart_with_config(self, project_id: int, rebuild: bool) -> dict[str, Any]:
+        """Applies the current variables: re-renders the running service (no rebuild), or rebuilds."""
+        return await self._post(f"/projects/{project_id}/redeploy", params={"rebuild": str(rebuild).lower()})
+
+    async def add_companion(self, project_id: int, kind: str) -> dict[str, Any]:
+        return await self._post(f"/projects/{project_id}/companions", {"kind": kind})
 
 
 def _detail(response: httpx.Response) -> str:

@@ -2,7 +2,7 @@
 
 Official MCP server for Qeda Cloud. Let AI agents like Claude Code and Cursor deploy apps from GitHub, read build logs and manage databases on Qeda.
 
-> **Status: prototype.** Read and deploy tools today. Variables, databases, runtime logs, OAuth and Mobile Money top-ups come next. Nothing is published yet.
+> **Status: prototype.** Read, deploy and run tools today. OAuth, the hosted server and Mobile Money top-ups come next. Nothing is published yet.
 
 ## What an agent can do today
 
@@ -19,6 +19,13 @@ Official MCP server for Qeda Cloud. Let AI agents like Claude Code and Cursor de
 | `deploy_from_git` | Deploys a GitHub repository into a project (stack detected; build/start/port overridable). Follow it with `get_build_logs`. |
 | `redeploy` | Rebuilds from the latest commit, or rolls back to a given deployment. **Preview first**, acts only with `confirm=true`. |
 | `cancel_deployment` | Cancels a build in progress. **Preview first**, acts only with `confirm=true`. |
+| `get_runtime_logs` | Output of the running app (build left out); `search`, `errors_only`, cursor to follow. |
+| `get_runtime_errors` | The app's errors grouped: each distinct error once, with its count and an example. |
+| `list_env` | Environment variables. Secret values are never shown. |
+| `set_env` | Adds or changes variables, keeps the others. `secret=true` makes them write-only. |
+| `unset_env` | Removes variables. **Preview first**, acts only with `confirm=true`. |
+| `apply_env_changes` | Restarts the service with its variables (or rebuilds). **Preview first**, acts only with `confirm=true`. |
+| `add_database` | Attaches PostgreSQL, MySQL, MongoDB, Redis, RabbitMQ or S3 storage; created on the next redeploy. |
 
 Every tool carries MCP annotations (read-only, write, destructive), so clients can ask the user before acting. Deploy tools need a token with write access.
 
