@@ -26,7 +26,10 @@ INSTRUCTIONS = (
     "get_wallet tells whether the balance can pay for running services. "
     "To deploy: create_project (or reuse a project), then deploy_from_git, then follow it with get_build_logs. "
     "redeploy and cancel_deployment first return a preview: show it to the user, and call again with "
-    "confirm=true only after they agree."
+    "confirm=true only after they agree. "
+    "When the app misbehaves after a deploy, start with get_runtime_errors, then get_runtime_logs. "
+    "Variables: list_env, set_env (secret values can be written, never read), then apply_env_changes. "
+    "add_database attaches a database; it is created on the next redeploy."
 )
 
 # Keep answers small enough for an agent's context: the cause of a failed build
@@ -39,6 +42,18 @@ SEARCH_PAGES = 5
 READ = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
 WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False)
 DESTRUCTIVE = ToolAnnotations(readOnlyHint=False, destructiveHint=True, openWorldHint=False)
+ENV_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+# Lines that are not the running app: the build and Qeda's own timeline.
+NON_APP_SOURCES = {"build", "system"}
+ERROR_LINE = re.compile(
+    # Case-insensitive words (TypeError, Exception, Traceback, panic, npm ERR!...), plus
+    # case-SENSITIVE errno codes (ECONNREFUSED, EADDRINUSE) and HTTP 5xx statuses.
+    r"(?i:\w*(?:error|exception)\b|traceback|\bpanic\b|\bfatal\b|unhandled|uncaught|segfault|err!)"
+    r"|\bE[A-Z]{4,}\b"
+    r"|(?i:status(?:code)?[=: ]+5\d\d)"
+)
+DATABASE_KINDS = {"postgres": "PostgreSQL", "mysql": "MySQL", "mongodb": "MongoDB", "redis": "Redis",
+                  "rabbitmq": "RabbitMQ", "s3": "S3-compatible storage"}
 REPO_NAME = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 
 
@@ -298,7 +313,214 @@ def create_server(client_factory: Callable[[], QedaClient]) -> FastMCP:
             return f"Deployment {deployment_id} cancelled: {c.get('status')}."
         return await run(call)
 
+    # ── Step 2b: running the app ────────────────────────────────────────────
+
+    async def _deployment_id(client: QedaClient, project_id: int, deployment_id: int | None) -> int | None:
+        if deployment_id is not None:
+            return deployment_id
+        latest = await client.list_deployments(project_id, limit=1)
+        return int(latest[0]["id"]) if latest else None
+
+    async def _app_lines(client: QedaClient, project_id: int, dep_id: int, after_id: int, pages: int):
+        """Runtime lines of the app (build and Qeda timeline left out), oldest first."""
+        lines, cursor, hint = [], after_id, None
+        for _ in range(pages):
+            chunk = await client.get_deploy_logs(project_id, dep_id, after_id=cursor)
+            hint = chunk.get("hint") or hint
+            batch = chunk.get("lines", [])
+            lines += [l for l in batch if (l.get("source") or "").lower() not in NON_APP_SOURCES]
+            cursor = chunk.get("cursor", cursor)
+            if len(batch) < 1000:
+                break
+        return lines, cursor, hint
+
+    @mcp.tool(annotations=READ)
+    async def get_runtime_logs(
+        project_id: int,
+        deployment_id: int | None = None,
+        after_id: int = 0,
+        search: str | None = None,
+        errors_only: bool = False,
+        max_lines: int = DEFAULT_MAX_LINES,
+    ) -> str:
+        """Logs of the running app (its own output, not the build): latest deployment by
+        default. search keeps lines containing a text; errors_only keeps error-looking
+        lines. Pass the returned cursor as after_id to get only newer lines."""
+        max_lines = max(1, min(max_lines, 1000))
+
+        async def call(client: QedaClient) -> str:
+            dep_id = await _deployment_id(client, project_id, deployment_id)
+            if dep_id is None:
+                return f"Project {project_id} has no deployment yet."
+            lines, cursor, hint = await _app_lines(client, project_id, dep_id, after_id, pages=5)
+            if search:
+                lines = [l for l in lines if search.lower() in str(l.get("message", "")).lower()]
+            if errors_only:
+                lines = [l for l in lines if ERROR_LINE.search(str(l.get("message", "")))]
+            shown = lines[-max_lines:]
+            head = [f"Runtime logs of deployment {dep_id} (project {project_id}): {len(lines)} line(s)"
+                    + (f", last {len(shown)} shown" if len(shown) < len(lines) else "")]
+            if hint:
+                head.append(f"Hint: {hint}")
+            body = [f"[{l.get('source') or 'app'}] {l.get('message', '')}" for l in shown] or ["(no matching lines)"]
+            return "\n".join(head + [""] + body + ["", f"Cursor: {cursor}. Call again with after_id={cursor} for newer lines."])
+        return await run(call)
+
+    @mcp.tool(annotations=READ)
+    async def get_runtime_errors(project_id: int, deployment_id: int | None = None) -> str:
+        """Errors of the running app, grouped: each distinct error once, with how many
+        times it appeared and an example. Start here when the app misbehaves."""
+        async def call(client: QedaClient) -> str:
+            dep_id = await _deployment_id(client, project_id, deployment_id)
+            if dep_id is None:
+                return f"Project {project_id} has no deployment yet."
+            lines, _, hint = await _app_lines(client, project_id, dep_id, 0, pages=5)
+            groups: dict[str, dict[str, Any]] = {}
+            for l in lines:
+                msg = str(l.get("message", ""))
+                if not ERROR_LINE.search(msg):
+                    continue
+                key = _error_signature(msg)
+                g = groups.setdefault(key, {"count": 0, "example": msg, "last": l.get("created_at")})
+                g["count"] += 1
+                g["last"] = l.get("created_at") or g["last"]
+            if not groups:
+                return (f"No error in the {len(lines)} runtime line(s) of deployment {dep_id}."
+                        + (f" Hint: {hint}" if hint else ""))
+            ranked = sorted(groups.values(), key=lambda g: g["count"], reverse=True)
+            out = [f"{len(ranked)} distinct error(s) in deployment {dep_id} (project {project_id}), most frequent first:"]
+            if hint:
+                out.append(f"Hint: {hint}")
+            for g in ranked[:15]:
+                out.append(f"- {g['count']}× {g['example'][:300]}" + (f" (last {g['last']})" if g["last"] else ""))
+            return "\n".join(out)
+        return await run(call)
+
+    @mcp.tool(annotations=READ)
+    async def list_env(project_id: int) -> str:
+        """Environment variables of a project's service. Secret values are never shown
+        (they can be written with set_env, not read)."""
+        async def call(client: QedaClient) -> str:
+            env = await client.list_env(project_id)
+            if not env:
+                return f"Project {project_id} has no environment variable."
+            out = [f"{len(env)} variable(s) for project {project_id}:"]
+            for v in sorted(env, key=lambda x: x.get("key", "")):
+                flags = [f for f, on in (("build time", v.get("build_time")),) if on]
+                if v.get("is_secret"):
+                    value = "secret, set" if v.get("has_value") else "secret, empty"
+                else:
+                    raw = str(v.get("value", ""))
+                    value = raw if len(raw) <= 80 else raw[:77] + "..."
+                out.append(f"- {v.get('key')} = {value}" + (f" ({', '.join(flags)})" if flags else ""))
+            out.append("Changes take effect after apply_env_changes.")
+            return "\n".join(out)
+        return await run(call)
+
+    @mcp.tool(annotations=WRITE)
+    async def set_env(
+        project_id: int,
+        variables: dict[str, str],
+        secret: bool = False,
+        build_time: bool = False,
+    ) -> str:
+        """Add or change environment variables (others are kept). secret=true stores the
+        values as secrets: they can never be read back. build_time=true for variables
+        the build needs (they require a rebuild). Then call apply_env_changes."""
+        bad = [k for k in variables if not ENV_KEY.match(k)]
+        if bad:
+            return f"Error: invalid variable name(s): {', '.join(bad)}. Use letters, digits and _, not starting with a digit."
+        if not variables:
+            return "Error: give at least one variable."
+
+        async def call(client: QedaClient) -> str:
+            current = await client.list_env(project_id)
+            by_key = {v["key"]: v for v in current}
+            merged = [
+                # Secrets come back with value "": sending "" keeps their stored value.
+                {"key": v["key"], "value": v.get("value", ""), "is_secret": bool(v.get("is_secret")),
+                 "build_time": bool(v.get("build_time"))}
+                for v in current if v["key"] not in variables
+            ]
+            for k, val in variables.items():
+                merged.append({"key": k, "value": val, "is_secret": secret, "build_time": build_time})
+            await client.put_env(project_id, merged)
+            added = [k for k in variables if k not in by_key]
+            changed = [k for k in variables if k in by_key]
+            parts = []
+            if added:
+                parts.append("added " + ", ".join(added))
+            if changed:
+                parts.append("updated " + ", ".join(changed))
+            kind = "secret " if secret else ""
+            return (f"Project {project_id}: {kind}variables {'; '.join(parts)}. Values are not echoed.\n"
+                    f"Apply them with apply_env_changes(project_id={project_id}"
+                    + (", rebuild=true" if build_time else "") + ").")
+        return await run(call)
+
+    @mcp.tool(annotations=DESTRUCTIVE)
+    async def unset_env(project_id: int, keys: list[str], confirm: bool = False) -> str:
+        """Remove environment variables. The first call only returns a preview; call again
+        with confirm=true once the user agrees. Then call apply_env_changes."""
+        async def call(client: QedaClient) -> str:
+            current = await client.list_env(project_id)
+            present = [k for k in keys if any(v["key"] == k for v in current)]
+            missing = [k for k in keys if k not in present]
+            if not present:
+                return f"None of these variables exist in project {project_id}: {', '.join(keys)}."
+            if not confirm:
+                return (f"Preview: this will remove {', '.join(present)} from project {project_id}"
+                        + (f" ({', '.join(missing)} not found)" if missing else "")
+                        + ". Nothing was done.\nAsk the user; if they agree, call unset_env again with confirm=true.")
+            kept = [{"key": v["key"], "value": v.get("value", ""), "is_secret": bool(v.get("is_secret")),
+                     "build_time": bool(v.get("build_time"))} for v in current if v["key"] not in present]
+            await client.put_env(project_id, kept)
+            return (f"Removed {', '.join(present)} from project {project_id}. "
+                    f"Apply with apply_env_changes(project_id={project_id}).")
+        return await run(call)
+
+    @mcp.tool(annotations=DESTRUCTIVE)
+    async def apply_env_changes(project_id: int, rebuild: bool = False, confirm: bool = False) -> str:
+        """Restart the service with its current variables (about a second, no rebuild).
+        rebuild=true rebuilds the image instead: needed when a build-time variable changed.
+        The first call only returns a preview; call again with confirm=true once the user agrees."""
+        what = "rebuild and redeploy" if rebuild else "restart"
+
+        async def call(client: QedaClient) -> str:
+            if not confirm:
+                return (f"Preview: this will {what} project {project_id} with its current variables. Nothing was done.\n"
+                        "Ask the user; if they agree, call apply_env_changes again with confirm=true.")
+            d = await client.restart_with_config(project_id, rebuild)
+            dep = d.get("id") or d.get("deployment_id")
+            return (f"Project {project_id}: {what} started" + (f" (deployment {dep})" if dep else "") + ". "
+                    f"Check it with get_deployment(project_id={project_id}).")
+        return await run(call)
+
+    @mcp.tool(annotations=WRITE)
+    async def add_database(project_id: int, kind: str) -> str:
+        """Attach a database or service to a project: postgres, mysql, mongodb, redis,
+        rabbitmq or s3. Its connection variables (e.g. DATABASE_URL) are injected into
+        the app. It is created on the next redeploy and billed per hour from the wallet."""
+        kind = kind.strip().lower()
+        if kind not in DATABASE_KINDS:
+            return f"Error: unknown kind {kind!r}. Choose one of: {', '.join(DATABASE_KINDS)}."
+
+        async def call(client: QedaClient) -> str:
+            await client.add_companion(project_id, kind)
+            return (f"{DATABASE_KINDS[kind]} added to project {project_id}. It is created on the next redeploy: "
+                    f"redeploy(project_id={project_id}) after the user agrees. "
+                    "Its connection variables are injected automatically (see list_env afterwards).")
+        return await run(call)
+
     return mcp
+
+
+def _error_signature(message: str) -> str:
+    """Same error, different numbers/ids/timestamps → same group."""
+    sig = re.sub(r"\b[0-9a-f]{8,}\b", "<id>", message.lower())
+    sig = re.sub(r"\d+", "<n>", sig)
+    sig = re.sub(r"\s+", " ", sig).strip()
+    return sig[:200]
 
 
 def _money(cents: Any, currency: str) -> str:
