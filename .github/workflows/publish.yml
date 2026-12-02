@@ -18,6 +18,12 @@ jobs:
         run: |
           version=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
           test "v${version}" = "${GITHUB_REF_NAME}" || { echo "Tag ${GITHUB_REF_NAME} != v${version}"; exit 1; }
+          python3 - "$version" <<'PY'
+          import json, sys
+          v = sys.argv[1]
+          d = json.load(open("server.json"))
+          assert d["version"] == v and all(p["version"] == v for p in d["packages"]), "server.json version != pyproject"
+          PY
       - run: uv build
       - uses: actions/upload-artifact@v4
         with:
@@ -36,3 +42,30 @@ jobs:
           name: dist
           path: dist/
       - uses: pypa/gh-action-pypi-publish@release/v1
+
+  # Lists the release in the official MCP Registry (metadata only; the package is on PyPI).
+  # The registry checks that the PyPI README contains "mcp-name: io.github.Qeda-io/qeda-mcp".
+  registry:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      MCP_PUBLISHER_VERSION: v1.8.1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: sigstore/cosign-installer@v3
+      - name: Download and verify mcp-publisher
+        run: |
+          base_url="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}"
+          archive="mcp-publisher_linux_amd64.tar.gz"
+          curl --fail --location --silent --show-error --output "$archive" "$base_url/$archive"
+          curl --fail --location --silent --show-error --output "$archive.sigstore.json" "$base_url/$archive.sigstore.json"
+          cosign verify-blob --bundle "$archive.sigstore.json"             --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/${MCP_PUBLISHER_VERSION}"             --certificate-oidc-issuer "https://token.actions.githubusercontent.com" "$archive"
+          tar xzf "$archive" mcp-publisher
+      - run: ./mcp-publisher login github-oidc
+      - name: Publish (retries while PyPI propagates the new release)
+        run: |
+          for i in 1 2 3 4 5; do ./mcp-publisher publish && exit 0; echo "retry in 30 s"; sleep 30; done
+          exit 1

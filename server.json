@@ -1,0 +1,20 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.Qeda-io/qeda-mcp",
+  "description": "Deploy, run and manage apps on Qeda Cloud, the cloud platform paid with Mobile Money.",
+  "repository": {
+    "url": "https://github.com/Qeda-io/qeda-mcp",
+    "source": "github"
+  },
+  "version": "0.1.0",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "qeda-mcp",
+      "version": "0.1.0",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}

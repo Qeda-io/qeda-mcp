@@ -1,5 +1,7 @@
 # Qeda MCP
 
+<!-- mcp-name: io.github.Qeda-io/qeda-mcp -->
+
 Official MCP server for Qeda Cloud. Let AI agents like Claude Code and Cursor deploy apps from GitHub, read build logs and manage databases on Qeda.
 
 > **Status: beta.** Read, deploy, run, domain and template tools. The hosted server with OAuth is built and being rolled out; Mobile Money top-ups come next.
@@ -105,7 +107,7 @@ uv run pytest
 
 Tests mock the Qeda API: no network, no real token.
 
-Releases: bump `version` in `pyproject.toml`, merge, then publish a GitHub release tagged `vX.Y.Z`. The `Publish to PyPI` workflow tests, builds and publishes it through PyPI Trusted Publishing: no PyPI token is stored anywhere.
+Releases: bump `version` in `pyproject.toml` and in `server.json` (twice), merge, then publish a GitHub release tagged `vX.Y.Z`. The `Publish to PyPI` workflow tests, builds and publishes it through PyPI Trusted Publishing: no PyPI token is stored anywhere. It then lists the new version in the [official MCP Registry](https://github.com/modelcontextprotocol/registry) as `io.github.Qeda-io/qeda-mcp` (GitHub OIDC, no secret either).
 
 ## License and trademarks
 
