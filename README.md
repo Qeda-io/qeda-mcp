@@ -76,7 +76,23 @@ Never commit a file that contains your token.
 
 The server is only a client of the public Qeda API. It calls the same routes as the dashboard, with your own token, and has no access to the database or the cluster. What a token may call is decided by the API, not by this server.
 
-Run as a remote server with `qeda-mcp --transport streamable-http`. Remote use will require OAuth, which is not built yet.
+## Hosted server
+
+`qeda-mcp --transport streamable-http` runs the remote server that MCP clients reach at `https://mcp.qeda.io/mcp`. It holds no credential of its own: every request brings its own token, and each tool call uses that token against the Qeda API.
+
+- **OAuth.** Clients that support it (Claude, Cursor, ChatGPT…) find Qeda's authorization server through `/.well-known/oauth-protected-resource/mcp`. The person approves the agent in the dashboard, and the client receives a short-lived access token. A request without a valid token gets `401` with a `WWW-Authenticate` header that points to that metadata, as the MCP authorization spec requires.
+- **API tokens.** A client that can only send a fixed header may send `Authorization: Bearer qeda_...`.
+- **Verification.** A token is checked against the Qeda API (`GET /users/me`), and a success is cached for 60 seconds. The API enforces expiry, revocation, scopes, GitHub access and the token's resource on every call.
+- **Scaling.** The server is stateless (no MCP session kept between requests), so any replica can serve any request. `GET /healthz` answers `ok`.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `QEDA_PUBLIC_URL` | required | The endpoint as clients reach it, e.g. `https://mcp.qeda.io/mcp`. It is the OAuth resource identifier and must appear in the backend's `OAUTH_RESOURCES`. |
+| `QEDA_API_URL` | `https://api.qeda.io` | The Qeda API the tools call. |
+| `QEDA_AUTH_ISSUER` | `QEDA_API_URL` | Qeda's OAuth authorization server. |
+| `HOST` / `PORT` | `0.0.0.0` / `8000` | Where to listen. |
+
+A `Dockerfile` builds the image (`docker build -t qeda-mcp .`).
 
 ## Development
 
