@@ -1,13 +1,30 @@
 [project]
 name = "qeda-mcp"
-version = "0.0.1"
-description = "Official MCP server for Qeda Cloud: let AI agents deploy apps and read build logs on Qeda."
+version = "0.1.0"
+description = "Official MCP server for Qeda Cloud: let AI agents deploy, run and manage apps on Qeda."
 readme = "README.md"
 requires-python = ">=3.10"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "Qeda" }]
+keywords = ["mcp", "model-context-protocol", "qeda", "deployment", "paas", "ai-agents", "claude", "cursor"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Topic :: Software Development :: Build Tools",
+    "Topic :: System :: Systems Administration",
+]
 dependencies = [
     "mcp>=1.30,<2",
     "httpx>=0.27,<1",
 ]
+
+[project.urls]
+Homepage = "https://qeda.io"
+Repository = "https://github.com/Qeda-io/qeda-mcp"
+Issues = "https://github.com/Qeda-io/qeda-mcp/issues"
 
 [project.scripts]
 qeda-mcp = "qeda_mcp.server:main"
@@ -19,7 +36,7 @@ dev = [
 ]
 
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]

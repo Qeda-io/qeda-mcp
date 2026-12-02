@@ -1,8 +1,10 @@
 # Qeda MCP
 
+<!-- mcp-name: io.github.Qeda-io/qeda-mcp -->
+
 Official MCP server for Qeda Cloud. Let AI agents like Claude Code and Cursor deploy apps from GitHub, read build logs and manage databases on Qeda.
 
-> **Status: prototype.** Read, deploy and run tools today. OAuth, the hosted server and Mobile Money top-ups come next. Nothing is published yet.
+> **Status: beta.** Read, deploy, run, domain and template tools. The hosted server with OAuth is built and being rolled out; Mobile Money top-ups come next.
 
 ## What an agent can do today
 
@@ -43,27 +45,29 @@ Ask your agent: *"Why did my last deploy of qeda-pay fail?"* It finds the projec
 
 ## Use it with Claude Code
 
-1. In the Qeda dashboard, open **Settings → API tokens** and create a token with the `read` scope. Copy it: it is shown once.
-2. Clone this repository and install [uv](https://docs.astral.sh/uv/).
+1. In the Qeda dashboard, open **Settings → MCP Server**, create a connection and choose its rights and GitHub repositories. Copy the token: it is shown once.
+2. Install [uv](https://docs.astral.sh/uv/).
 3. Add the server:
 
 ```sh
-claude mcp add qeda -e QEDA_API_TOKEN=qeda_... -- uv run --directory /path/to/qeda-mcp qeda-mcp
+claude mcp add qeda -e QEDA_API_TOKEN=qeda_... -- uvx qeda-mcp
 ```
 
-Other MCP clients (Cursor, Claude Desktop…) take the same command in their JSON config:
+Other MCP clients (Cursor, Claude Desktop, VS Code…) take the same command in their JSON config:
 
 ```json
 {
   "mcpServers": {
     "qeda": {
-      "command": "uv",
-      "args": ["run", "--directory", "/path/to/qeda-mcp", "qeda-mcp"],
+      "command": "uvx",
+      "args": ["qeda-mcp"],
       "env": { "QEDA_API_TOKEN": "qeda_..." }
     }
   }
 }
 ```
+
+`uvx` downloads the latest release from PyPI the first time. From a clone, use `uv run --directory /path/to/qeda-mcp qeda-mcp` instead.
 
 Never commit a file that contains your token.
 
@@ -102,6 +106,12 @@ uv run pytest
 ```
 
 Tests mock the Qeda API: no network, no real token.
+
+Releases: bump `version` in `pyproject.toml` and in `server.json` (twice), merge, then publish a GitHub release tagged `vX.Y.Z`. The `Publish to PyPI` workflow tests, builds and publishes it through PyPI Trusted Publishing: no PyPI token is stored anywhere. It then lists the new version in the [official MCP Registry](https://github.com/modelcontextprotocol/registry) as `io.github.Qeda-io/qeda-mcp` (GitHub OIDC, no secret either).
+
+## License and trademarks
+
+The code is licensed under the [Apache License 2.0](LICENSE). "Qeda", "Qeda Cloud" and the Qeda logo are trademarks of Qeda: the license does not grant the right to use them (see [NOTICE](NOTICE)). You may say that a fork works with Qeda Cloud, not name it or present it as Qeda's.
 
 ---
 
