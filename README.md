@@ -17,6 +17,7 @@ Official MCP server for Qeda Cloud. Let AI agents like Claude Code and Cursor de
 | `list_repos` | Repositories of one account (`account="Qeda-io"`) that Qeda can deploy; `search` looks across up to 150 of them. |
 | `detect_stack` | How Qeda will build a repository: runtime, commands, port, databases and variables it needs, version alerts. Deploys nothing. |
 | `get_wallet` | Balance, daily spending, days left, whether new deploys are blocked, cost of each running project. |
+| `estimate_cost` | What an app of a given size (and its databases) costs per month, day and hour in your own currency, before deploying. Says whether the connection may add costs and how much of its daily cap is left. |
 | `create_project` | Creates an empty project. |
 | `deploy_from_git` | Deploys a GitHub repository into a project (stack detected; build/start/port overridable). Follow it with `get_build_logs`. |
 | `redeploy` | Rebuilds from the latest commit, or rolls back to a given deployment. **Preview first**, acts only with `confirm=true`. |

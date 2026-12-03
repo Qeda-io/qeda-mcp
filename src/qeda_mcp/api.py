@@ -160,6 +160,15 @@ class QedaClient:
     async def delete_project(self, project_id: int) -> dict[str, Any]:
         return await self._request("DELETE", f"/projects/{project_id}")
 
+    async def estimate_cost(self, cpu_millicores: int | None, memory_mb: int | None, databases: int) -> dict[str, Any]:
+        """Price on the user's country grid; for a connection, also what it may still add today."""
+        params: dict[str, Any] = {"databases": databases}
+        if cpu_millicores is not None:
+            params["cpu_millicores"] = cpu_millicores
+        if memory_mb is not None:
+            params["memory_mb"] = memory_mb
+        return await self._get("/pricing/estimate", params)
+
 
 def _detail(response: httpx.Response) -> str:
     try:

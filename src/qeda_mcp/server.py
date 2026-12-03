@@ -229,6 +229,16 @@ def create_server(client_factory: Callable[[], QedaClient], **fastmcp_options: A
             return _format_wallet(await client.get_wallet())
         return await run(call)
 
+    @mcp.tool(annotations=READ)
+    async def estimate_cost(cpu_millicores: int | None = None, memory_mb: int | None = None, databases: int = 0) -> str:
+        """What an app would cost per month, day and hour in the user's own currency,
+        before deploying it: CPU in millicores (default 500), memory in MB (default 512)
+        and how many databases it needs. Also says whether this connection may add
+        costs and how much of its daily cap is left. Tell the user the cost first."""
+        async def call(client: QedaClient) -> str:
+            return _format_estimate(await client.estimate_cost(cpu_millicores, memory_mb, max(0, databases)))
+        return await run(call)
+
     # ── Step 2: deploying ───────────────────────────────────────────────────
 
     @mcp.tool(annotations=WRITE)
@@ -746,6 +756,28 @@ def _money(cents: Any, currency: str) -> str:
     except (TypeError, ValueError):
         return "unknown"
     return f"{value:,.0f} {currency}".replace(",", " ")
+
+
+def _format_estimate(e: dict[str, Any]) -> str:
+    cur = e.get("currency") or ""
+    dbs = e.get("databases") or 0
+    lines = [
+        f"An app with {e.get('cpu_millicores')} millicores CPU and {e.get('memory_mb')} MB memory"
+        + (f" plus {dbs} database(s)" if dbs else "") + f" costs about {_money(e.get('monthly_cents'), cur)} per month",
+        f"(about {_money(e.get('daily_cents'), cur)} per day), paid by the hour from the prepaid wallet while it runs.",
+    ]
+    if dbs:
+        lines.append(f"App {_money(e.get('app_monthly_cents'), cur)} + databases {_money(e.get('databases_monthly_cents'), cur)} per month.")
+    c = e.get("connection")
+    if c:
+        if not c.get("spend_allowed"):
+            lines.append("This connection may NOT add costs (no spend right): it can operate existing services, "
+                         "not create new ones, add databases or grow them. The account owner can allow it in "
+                         "Settings → MCP Server.")
+        else:
+            lines.append(f"This connection may add up to {_money(c.get('daily_cap_cents'), cur)} of monthly costs per 24 hours; "
+                         f"{_money(c.get('remaining_cents'), cur)} left now.")
+    return "\n".join(lines)
 
 
 def _format_wallet(w: dict[str, Any]) -> str:
