@@ -4,7 +4,7 @@
 
 Official MCP server for Qeda Cloud. Let AI agents like Claude Code and Cursor deploy apps from GitHub, read build logs and manage databases on Qeda.
 
-> **Status: beta.** Read, deploy, run, domain and template tools. The hosted server with OAuth is built and being rolled out; Mobile Money top-ups come next.
+> **Status: beta.** Read, deploy, run, domain and template tools. The hosted server with OAuth is built and being rolled out. Agents can ask for a Mobile Money top-up link (`request_topup`); the user always confirms the payment.
 
 ## What an agent can do today
 
@@ -18,6 +18,7 @@ Official MCP server for Qeda Cloud. Let AI agents like Claude Code and Cursor de
 | `detect_stack` | How Qeda will build a repository: runtime, commands, port, databases and variables it needs, version alerts. Deploys nothing. |
 | `get_wallet` | Balance, daily spending, days left, whether new deploys are blocked, cost of each running project. |
 | `estimate_cost` | What an app of a given size (and its databases) costs per month, day and hour in your own currency, before deploying. Says whether the connection may add costs and how much of its daily cap is left. |
+| `request_topup` | When the balance is too low: returns a payment link for the user, who pays with Mobile Money and confirms on their phone. The agent never pays. Needs the spend right; counts against the daily cap. |
 | `create_project` | Creates an empty project. |
 | `deploy_from_git` | Deploys a GitHub repository into a project (stack detected; build/start/port overridable). Follow it with `get_build_logs`. |
 | `redeploy` | Rebuilds from the latest commit, or rolls back to a given deployment. **Preview first**, acts only with `confirm=true`. |

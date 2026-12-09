@@ -232,11 +232,26 @@ def create_server(client_factory: Callable[[], QedaClient], **fastmcp_options: A
     @mcp.tool(annotations=READ)
     async def estimate_cost(cpu_millicores: int | None = None, memory_mb: int | None = None, databases: int = 0) -> str:
         """What an app would cost per month, day and hour in the user's own currency,
-        before deploying it: CPU in millicores (default 500), memory in MB (default 512)
+        before deploying it: CPU in millicores (default 500), memory in MB (default 1024)
         and how many databases it needs. Also says whether this connection may add
         costs and how much of its daily cap is left. Tell the user the cost first."""
         async def call(client: QedaClient) -> str:
             return _format_estimate(await client.estimate_cost(cpu_millicores, memory_mb, max(0, databases)))
+        return await run(call)
+
+    @mcp.tool(annotations=WRITE)
+    async def request_topup(amount: int) -> str:
+        """Ask for a wallet top-up when the balance is too low (see get_wallet). `amount` is in
+        whole units of the wallet's currency, e.g. 5000 for 5 000 XOF. Returns a payment link:
+        give it to the user, who pays with Mobile Money and confirms on their phone. Nothing is
+        paid until they do; then check get_wallet. Needs the connection's spend right, and the
+        amount counts against its daily cap. Never claim the wallet was topped up before the
+        user confirms."""
+        if amount <= 0:
+            return "Error: give a positive amount, in whole units of the wallet currency (e.g. 5000 for 5 000 XOF)."
+
+        async def call(client: QedaClient) -> str:
+            return _format_topup(await client.request_topup(amount * 100))
         return await run(call)
 
     # ── Step 2: deploying ───────────────────────────────────────────────────
@@ -777,6 +792,21 @@ def _format_estimate(e: dict[str, Any]) -> str:
         else:
             lines.append(f"This connection may add up to {_money(c.get('daily_cap_cents'), cur)} of monthly costs per 24 hours; "
                          f"{_money(c.get('remaining_cents'), cur)} left now.")
+    return "\n".join(lines)
+
+
+def _format_topup(t: dict[str, Any]) -> str:
+    cur = t.get("currency") or ""
+    lines = [
+        f"Payment link for a top-up of {_money(t.get('amount_cents'), cur)}: {t.get('payment_url')}",
+        "Give this link to the user: they pay with Mobile Money and confirm on their phone. "
+        "Nothing has been paid yet; the wallet is credited once the payment is confirmed "
+        "(check get_wallet).",
+        f"Order: {t.get('order_id')}.",
+    ]
+    s = t.get("spending") or {}
+    if s.get("remaining_cents") is not None:
+        lines.append(f"This connection can still request or add {_money(s.get('remaining_cents'), cur)} in the next 24 hours.")
     return "\n".join(lines)
 
 
