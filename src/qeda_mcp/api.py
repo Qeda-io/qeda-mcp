@@ -160,6 +160,10 @@ class QedaClient:
     async def delete_project(self, project_id: int) -> dict[str, Any]:
         return await self._request("DELETE", f"/projects/{project_id}")
 
+    async def request_topup(self, amount_cents: int) -> dict[str, Any]:
+        """A payment link for the account owner (qeda-backend POST /agent/topup)."""
+        return await self._post("/agent/topup", {"amount": amount_cents})
+
     async def estimate_cost(self, cpu_millicores: int | None, memory_mb: int | None, databases: int) -> dict[str, Any]:
         """Price on the user's country grid; for a connection, also what it may still add today."""
         params: dict[str, Any] = {"databases": databases}
