@@ -1,6 +1,6 @@
 [project]
 name = "qeda-mcp"
-version = "0.1.0"
+version = "0.2.0"
 description = "Official MCP server for Qeda Cloud: let AI agents deploy, run and manage apps on Qeda."
 readme = "README.md"
 requires-python = ">=3.10"
