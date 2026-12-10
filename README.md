@@ -4,7 +4,7 @@
 
 Official MCP server for Qeda Cloud. Let AI agents like Claude Code and Cursor deploy apps from GitHub, read build logs and manage databases on Qeda.
 
-> **Status: beta.** Read, deploy, run, domain and template tools. The hosted server with OAuth is built and being rolled out. Agents can ask for a Mobile Money top-up link (`request_topup`); the user always confirms the payment.
+> **Status: beta.** Read, deploy, run, domain, template and docs tools. The hosted server with OAuth is live at `https://mcp.qeda.io/mcp`. Agents can ask for a Mobile Money top-up link (`request_topup`); the user always confirms the payment.
 
 ## What an agent can do today
 
