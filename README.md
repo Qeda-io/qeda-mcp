@@ -39,6 +39,8 @@ Official MCP server for Qeda Cloud. Let AI agents like Claude Code and Cursor de
 | `list_templates` | Ready-made apps that deploy without a build. |
 | `deploy_template` | Deploys a template into an empty project, with its databases. |
 | `delete_project` | Deletes a project and its data for good. **Preview first**, acts only with `confirm_name` set to the project's exact name. |
+| `search_docs` | Searches Qeda's public documentation and guides (English and French) through the [llms.txt](https://qeda.io/llms.txt) index. |
+| `read_doc` | Reads a page of qeda.io or docs.qeda.io as text, with its links to other Qeda pages. No other site can be fetched. |
 
 Every tool carries MCP annotations (read-only, write, destructive), so clients can ask the user before acting. Deploy tools need a token with write access.
 

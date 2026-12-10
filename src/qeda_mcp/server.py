@@ -18,6 +18,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
 from .api import DEFAULT_API_URL, QedaApiError, QedaClient
+from .docs import DocsClient, is_allowed as doc_url_allowed, search as search_entries
 
 INSTRUCTIONS = (
     "Qeda Cloud is a deployment platform paid from a prepaid wallet (Mobile Money). "
@@ -36,7 +37,9 @@ INSTRUCTIONS = (
     "Domains: get_domains, add_domain (returns the DNS records the user must create), then verify_domain. "
     "get_usage shows CPU and memory over time. list_templates and deploy_template start a ready-made app. "
     "Destructive tools (redeploy, cancel_deployment, unset_env, apply_env_changes, remove_domain, "
-    "set_subdomain, delete_project) first return a preview: confirm only after the user agrees."
+    "set_subdomain, delete_project) first return a preview: confirm only after the user agrees. "
+    "For how-to questions about Qeda (features, pricing, billing, limits), search_docs then read_doc: "
+    "answer from Qeda's documentation rather than from memory."
 )
 
 # Keep answers small enough for an agent's context: the cause of a failed build
@@ -66,7 +69,8 @@ SUBDOMAIN = re.compile(r"^[a-z0-9]([a-z0-9-]{1,61}[a-z0-9])$")
 REPO_NAME = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 
 
-def create_server(client_factory: Callable[[], QedaClient], **fastmcp_options: Any) -> FastMCP:
+def create_server(client_factory: Callable[[], QedaClient], docs: DocsClient | None = None,
+                  **fastmcp_options: Any) -> FastMCP:
     """`client_factory()` returns a QedaClient; injected so tests can mock the API and so
     hosted mode can build one per request. `fastmcp_options` go to FastMCP (auth, host…)."""
     mcp = FastMCP("qeda", instructions=INSTRUCTIONS, website_url="https://qeda.io", **fastmcp_options)
@@ -690,6 +694,44 @@ def create_server(client_factory: Callable[[], QedaClient], **fastmcp_options: A
             await client.delete_project(project_id)
             return f"Project {project_id} \"{name}\" was deleted."
         return await run(call)
+
+    # ── Documentation ───────────────────────────────────────────────────────
+    docs_client = docs or DocsClient()
+
+    @mcp.tool(annotations=READ)
+    async def search_docs(query: str, limit: int = 5) -> str:
+        """Search Qeda's public documentation and guides (English and French): how to
+        deploy, custom domains, variables, databases, the wallet and Mobile Money,
+        pricing, comparisons. Returns titles, links and summaries; open one with read_doc."""
+        try:
+            entries = await docs_client.entries()
+        except Exception as exc:  # noqa: BLE001 — network or HTTP error, said plainly
+            return f"Error: the documentation index could not be loaded ({type(exc).__name__})."
+        found = search_entries(entries, query, max(1, min(limit, 10)))
+        if not found:
+            return (f"Nothing in Qeda's documentation matches {query!r}. Try other words, "
+                    "or read_doc(url=\"https://docs.qeda.io/\") for the full index.")
+        out = [f"{len(found)} result(s) for {query!r}:"]
+        for e in found:
+            out.append(f"- {e.title} ({e.section}): {e.url}" + (f"\n  {e.description}" if e.description else ""))
+        out.append("Open one with read_doc(url=...).")
+        return "\n".join(out)
+
+    @mcp.tool(annotations=READ)
+    async def read_doc(url: str) -> str:
+        """Read a page of Qeda's documentation or website as text (qeda.io and
+        docs.qeda.io only), with the links it contains to other Qeda pages."""
+        if not doc_url_allowed(url):
+            return "Error: only https pages on qeda.io or docs.qeda.io can be read. Use search_docs to find one."
+        try:
+            title, text, links = await docs_client.read(url)
+        except Exception as exc:  # noqa: BLE001
+            return f"Error: the page could not be read ({exc if isinstance(exc, ValueError) else type(exc).__name__})."
+        cut = len(text) > 12_000
+        out = [f"{title or url}", url, "", text[:12_000] + ("\n[…page cut]" if cut else "")]
+        if links:
+            out += ["", "Links on this page:"] + [f"- {t}: {u}" for t, u in links]
+        return "\n".join(out)
 
     return mcp
 
